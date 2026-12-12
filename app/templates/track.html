@@ -13,6 +13,8 @@
     <div class="empty glass"><p>Enter your 9-digit tracking number to see where your parcel is.</p></div>
 {% elif state == "invalid" %}
     <div class="empty warn glass"><h2>That doesn't look like a tracking number</h2><p>Tracking numbers are 9 digits, for example <strong>100000000</strong>.</p></div>
+{% elif state == "ratelimited" %}
+    <div class="empty warn glass"><h2>Too many tracking requests</h2><p>Please wait a few minutes before trying again.</p></div>
 {% elif state == "notfound" %}
     <div class="empty warn glass"><h2>No parcel found</h2><p>No parcel found for tracking number <strong>{{ tn }}</strong>. Please check the number and try again.</p></div>
 {% elif state == "found" and not staff_view %}

@@ -86,5 +86,54 @@ class LoginRateLimiter:
         return username_hash, remote_addr or ""
 
 
+class TrackingRateLimiter:
+    def __init__(self, max_requests=30, window_seconds=10 * 60,
+                 max_entries=10_000):
+        if max_requests < 1:
+            raise ValueError("max_requests must be at least 1")
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if max_entries < 1:
+            raise ValueError("max_entries must be at least 1")
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.max_entries = max_entries
+        self._entries = {}
+        self._lock = threading.Lock()
+
+    def allow(self, remote_addr):
+        now = time.monotonic()
+        key = remote_addr or ""
+        with self._lock:
+            self._remove_expired(now)
+            requests = self._entries.get(key, [])
+            if len(requests) >= self.max_requests:
+                return False
+            if key not in self._entries and len(self._entries) >= self.max_entries:
+                oldest_key = min(
+                    self._entries,
+                    key=lambda addr: self._entries[addr][0],
+                )
+                del self._entries[oldest_key]
+            self._entries[key] = [*requests, now]
+            return True
+
+    def reset(self):
+        with self._lock:
+            self._entries.clear()
+
+    def _remove_expired(self, now):
+        for key, requests in list(self._entries.items()):
+            active_requests = [
+                requested_at for requested_at in requests
+                if now - requested_at < self.window_seconds
+            ]
+            if active_requests:
+                self._entries[key] = active_requests
+            else:
+                del self._entries[key]
+
+
 # In-memory limits reset on restart and are not shared between workers.
 login_rate_limiter = LoginRateLimiter()
+tracking_rate_limiter = TrackingRateLimiter()
