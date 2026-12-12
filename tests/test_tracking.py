@@ -10,8 +10,10 @@ import re
 import sqlite3
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import create_app, db
+from app.services import auth_service
 
 SQL_FILE = Path(__file__).resolve().parent.parent / "database" / "delivery_logistics_full_corrected.sql"
 
@@ -49,31 +51,51 @@ class TrackingTests(unittest.TestCase):
     def tearDownClass(cls):
         db._run = cls._orig
 
-    def test_home_loads_with_real_samples(self):
+    def setUp(self):
+        with self.client.session_transaction() as sess:
+            sess.clear()
+
+    def test_home_does_not_show_sample_tracking_numbers(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"100000000", r.data)
+        self.assertNotIn(b"100000000", r.data)
 
-    def test_delivered_parcel_shows_full_journey(self):
-        r = self.client.get("/track?tn=100000000")
+    def test_delivered_parcel_shows_full_journey_to_staff(self):
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = 1
+            sess["role"] = "admin"
+        with patch.object(auth_service, "get_user_by_id", return_value={
+            "user_id": 1, "username": "staff", "role": "admin", "is_active": 1,
+        }):
+            r = self.client.get("/track?tn=100000000")
         self.assertEqual(r.status_code, 200)
         for text in (b"Delivered", b"At origin hub", b"Out for delivery", b"Karachi Main Hub", b"Islamabad Hub"):
             self.assertIn(text, r.data)
 
-    def test_failed_delivery_shows_attempt_reasons(self):
-        row = self.con.execute(
-            """SELECT p.tracking_number FROM parcels p JOIN deliveries d USING(parcel_id)
-               WHERE d.final_status='failed' LIMIT 1""").fetchone()
-        r = self.client.get(f"/track?tn={row[0]}")
-        self.assertIn(b"Delivery failed", r.data)
-        self.assertIn(b"Not delivered", r.data)
+    def test_public_tracking_view_hides_personal_and_sensitive_details(self):
+        r = self.client.get("/track?tn=100000000")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"100000000", r.data)
+        self.assertIn(b"Karachi", r.data)
+        self.assertIn(b"Islamabad", r.data)
+        for hidden in (
+            b"Shipment details", b"Sender", b"Receiver", b"Rider", b"Payment",
+            b"Delivery attempts", b"Return", b"Karachi Main Hub", b"Islamabad Hub",
+        ):
+            self.assertNotIn(hidden, r.data)
 
-    def test_returned_parcel_has_return_block(self):
-        row = self.con.execute(
-            """SELECT p.tracking_number FROM parcels p JOIN returns r USING(parcel_id)
-               WHERE r.return_status IS NOT NULL LIMIT 1""").fetchone()
-        r = self.client.get(f"/track?tn={row[0]}")
-        self.assertIn(b"Return", r.data)
+    def test_inactive_or_wrong_role_session_gets_public_view(self):
+        for db_user in (
+            {"user_id": 1, "username": "old", "role": "admin", "is_active": 0},
+            {"user_id": 1, "username": "wrong", "role": "customer", "is_active": 1},
+        ):
+            with self.client.session_transaction() as sess:
+                sess["user_id"] = 1
+                sess["role"] = "admin"
+            with patch.object(auth_service, "get_user_by_id", return_value=db_user):
+                r = self.client.get("/track?tn=100000000")
+            self.assertIn(b"Status timeline", r.data)
+            self.assertNotIn(b"Shipment details", r.data)
 
     def test_unknown_number_gives_friendly_message(self):
         r = self.client.get("/track?tn=999999999")
@@ -133,6 +155,44 @@ class TrackingTests(unittest.TestCase):
             self.assertNotIn(b"connection refused", r.data)
         finally:
             db._run = saved
+
+    def test_failed_delivery_shows_attempt_reasons(self):
+        row = self.con.execute(
+            """SELECT p.tracking_number FROM parcels p JOIN deliveries d USING(parcel_id)
+               WHERE d.final_status='failed' LIMIT 1""").fetchone()
+
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = 1
+        with patch.object(auth_service, "get_user_by_id", return_value={
+            "user_id": 1, "username": "ops", "role": "ops", "is_active": 1,
+        }):
+            staff_response = self.client.get(f"/track?tn={row[0]}")
+
+        self.assertIn(b"Delivery failed", staff_response.data)
+        self.assertIn(b"Not delivered", staff_response.data)
+
+        public_response = self.client.get(f"/track?tn={row[0]}")
+        self.assertNotIn(b"Delivery attempts", public_response.data)
+        self.assertNotIn(b"Not delivered", public_response.data)
+        self.assertNotIn(b"Rider:", public_response.data)
+
+    def test_returned_parcel_has_return_block(self):
+        row = self.con.execute(
+            """SELECT p.tracking_number FROM parcels p JOIN returns r USING(parcel_id)
+               WHERE r.return_status IS NOT NULL LIMIT 1""").fetchone()
+
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = 1
+        with patch.object(auth_service, "get_user_by_id", return_value={
+            "user_id": 1, "username": "admin", "role": "admin", "is_active": 1,
+        }):
+            staff_response = self.client.get(f"/track?tn={row[0]}")
+
+        self.assertIn(b"Return", staff_response.data)
+
+        public_response = self.client.get(f"/track?tn={row[0]}")
+        self.assertNotIn(b"<h2>Return</h2>", public_response.data)
+        self.assertNotIn(b"<dt>Reason</dt>", public_response.data)
 
 
 if __name__ == "__main__":

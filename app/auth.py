@@ -11,6 +11,7 @@ from flask import (
     url_for,
 )
 
+from . import db
 from .services import auth_service
 
 auth = Blueprint("auth", __name__)
@@ -39,8 +40,10 @@ def permission_required(permission):
         @wraps(view)
         @login_required
         def wrapped(*args, **kwargs):
-            role = session.get("role")
-            if not auth_service.has_permission(role, permission):
+            user = get_authorized_staff_user()
+            if user is None:
+                abort(403)
+            if not auth_service.has_permission(user.get("role"), permission):
                 abort(403)
             return view(*args, **kwargs)
 
@@ -51,15 +54,21 @@ def permission_required(permission):
 
 @auth.app_context_processor
 def inject_auth_context():
+    current_user = None
+    if session.get("user_id"):
+        try:
+            user = get_authorized_staff_user()
+            if user:
+                current_user = {
+                    "user_id": user["user_id"],
+                    "username": user["username"],
+                    "role": user["role"],
+                }
+        except db.DatabaseError:
+            current_user = None
     return {
         "csrf_token": get_csrf_token(),
-        "current_user": {
-            "user_id": session.get("user_id"),
-            "username": session.get("username"),
-            "role": session.get("role"),
-        }
-        if session.get("user_id")
-        else None,
+        "current_user": current_user,
     }
 
 
@@ -114,3 +123,15 @@ def _require_csrf():
     session_token = session.get("csrf_token", "")
     if not form_token or not session_token or form_token != session_token:
         abort(400)
+
+
+def get_authorized_staff_user():
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    user = auth_service.get_user_by_id(user_id)
+    if not user or not user.get("is_active"):
+        return None
+    if user.get("role") not in {"admin", "ops"}:
+        return None
+    return user

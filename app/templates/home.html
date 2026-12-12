@@ -8,9 +8,6 @@
         <input id="tn" name="tn" inputmode="numeric" maxlength="9" placeholder="Enter 9-digit tracking number" required>
         <button class="btn" type="submit">Track parcel</button>
     </form>
-    {% if samples %}
-        <p class="hint">Sample records from the database: {% for s in samples %}<a href="{{ url_for('main.track', tn=s) }}">{{ s }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-    {% endif %}
 </section>
 <section class="grid3">
     <div class="card"><h3>Book a parcel</h3><p>Sender, receiver, parcel details and payment in four clear steps.</p><span class="tag">Coming next</span></div>

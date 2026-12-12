@@ -15,6 +15,27 @@
     <div class="empty warn glass"><h2>That doesn't look like a tracking number</h2><p>Tracking numbers are 9 digits, for example <strong>100000000</strong>.</p></div>
 {% elif state == "notfound" %}
     <div class="empty warn glass"><h2>No parcel found</h2><p>No parcel found for tracking number <strong>{{ tn }}</strong>. Please check the number and try again.</p></div>
+{% elif state == "found" and not staff_view %}
+    <section class="card summary">
+        <div><div class="muted">Tracking number</div><div class="tn">{{ parcel.tracking_number }}</div></div>
+        <div class="summary-right"><span class="badge s-{{ latest.status if latest else 'none' }}">{{ latest.label if latest else 'No events yet' }}</span></div>
+    </section>
+    <section class="card">
+        <h2>Route</h2>
+        <p class="route"><strong>{{ parcel.origin_city }}</strong> <span class="arrow">→</span> <strong>{{ parcel.dest_city }}</strong></p>
+    </section>
+    <section class="card">
+        <h2>Status timeline</h2>
+        {% if events %}
+            <ol class="timeline">
+                {% for event in events %}
+                    <li><div class="ev-title">{{ event.label }}</div><div class="muted">{{ event.logged_at | dt }}</div></li>
+                {% endfor %}
+            </ol>
+        {% else %}
+            <p class="muted">No tracking events recorded yet.</p>
+        {% endif %}
+    </section>
 {% else %}
     {% set st = latest.status if latest else None %}
     <section class="card summary">

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from app import create_app, db
 from app.services import auth_service
@@ -13,9 +14,11 @@ class AuthTests(unittest.TestCase):
         })
         self.client = self.app.test_client()
         self._orig_authenticate = auth_service.authenticate_user
+        self._orig_get_user = auth_service.get_user_by_id
 
     def tearDown(self):
         auth_service.authenticate_user = self._orig_authenticate
+        auth_service.get_user_by_id = self._orig_get_user
 
     def _csrf(self):
         self.client.get("/login")
@@ -62,6 +65,13 @@ class AuthTests(unittest.TestCase):
         self.assertIn("/login", r.headers["Location"])
 
     def test_role_authorization(self):
+        db_role = {"role": "ops"}
+        auth_service.get_user_by_id = lambda _id: {
+            "user_id": 2,
+            "username": "ops-user",
+            "role": db_role["role"],
+            "is_active": 1,
+        }
         with self.client.session_transaction() as sess:
             sess["user_id"] = 2
             sess["username"] = "ops-user"
@@ -70,8 +80,9 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get("/ops").status_code, 200)
         self.assertEqual(self.client.get("/admin").status_code, 403)
 
+        db_role["role"] = "admin"
         with self.client.session_transaction() as sess:
-            sess["role"] = "admin"
+            sess["role"] = "ops"
         self.assertEqual(self.client.get("/admin").status_code, 200)
 
     def test_logout_invalidates_session(self):
