@@ -5,6 +5,10 @@ from app import create_app, db
 from app.services import auth_service
 
 
+class RealDatabaseConnectionForbidden(BaseException):
+    """Raised if a test accidentally attempts a real database connection."""
+
+
 class AuthTests(unittest.TestCase):
     def setUp(self):
         self.app = create_app({
@@ -15,10 +19,19 @@ class AuthTests(unittest.TestCase):
         self.client = self.app.test_client()
         self._orig_authenticate = auth_service.authenticate_user
         self._orig_get_user = auth_service.get_user_by_id
+        self._connect_patcher = patch.object(
+            db,
+            "_connect",
+            side_effect=RealDatabaseConnectionForbidden(
+                "Test attempted to open a real database connection"
+            ),
+        )
+        self._connect_patcher.start()
 
     def tearDown(self):
         auth_service.authenticate_user = self._orig_authenticate
         auth_service.get_user_by_id = self._orig_get_user
+        self._connect_patcher.stop()
 
     def _csrf(self):
         self.client.get("/login")

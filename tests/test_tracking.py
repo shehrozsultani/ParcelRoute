@@ -18,6 +18,10 @@ from app.services import auth_service
 SQL_FILE = Path(__file__).resolve().parent.parent / "database" / "delivery_logistics_full_corrected.sql"
 
 
+class RealDatabaseConnectionForbidden(BaseException):
+    """Raised if a test accidentally attempts a real database connection."""
+
+
 def build_sqlite():
     sql = SQL_FILE.read_text(encoding="utf8")
     con = sqlite3.connect(":memory:", check_same_thread=False)
@@ -45,10 +49,19 @@ class TrackingTests(unittest.TestCase):
 
         cls._orig = db._run
         db._run = run
+        cls._connect_patcher = patch.object(
+            db,
+            "_connect",
+            side_effect=RealDatabaseConnectionForbidden(
+                "Test attempted to open a real database connection"
+            ),
+        )
+        cls._connect_patcher.start()
         cls.client = create_app({"TESTING": True}).test_client()
 
     @classmethod
     def tearDownClass(cls):
+        cls._connect_patcher.stop()
         db._run = cls._orig
 
     def setUp(self):
@@ -171,6 +184,8 @@ class TrackingTests(unittest.TestCase):
         self.assertIn(b"Delivery failed", staff_response.data)
         self.assertIn(b"Not delivered", staff_response.data)
 
+        with self.client.session_transaction() as sess:
+            sess.clear()
         public_response = self.client.get(f"/track?tn={row[0]}")
         self.assertNotIn(b"Delivery attempts", public_response.data)
         self.assertNotIn(b"Not delivered", public_response.data)
@@ -190,6 +205,8 @@ class TrackingTests(unittest.TestCase):
 
         self.assertIn(b"Return", staff_response.data)
 
+        with self.client.session_transaction() as sess:
+            sess.clear()
         public_response = self.client.get(f"/track?tn={row[0]}")
         self.assertNotIn(b"<h2>Return</h2>", public_response.data)
         self.assertNotIn(b"<dt>Reason</dt>", public_response.data)
