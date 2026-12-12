@@ -14,6 +14,24 @@ def _ssl_options(cfg):
     import base64
     import os
     import stat
+    import tempfile
+
+    def _write_ca_pem(ca_pem):
+        fd, ca_file = tempfile.mkstemp(prefix="nodetonest-db-ca-", suffix=".pem")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(ca_pem)
+            try:
+                os.chmod(ca_file, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
+            return ca_file
+        except Exception:
+            try:
+                os.remove(ca_file)
+            except OSError:
+                pass
+            raise
 
     mode = str(cfg.get("DB_SSL_MODE", "disabled")).strip().lower()
     if mode in {"", "0", "false", "off", "disable", "disabled", "none"}:
@@ -32,14 +50,7 @@ def _ssl_options(cfg):
         ca_pem = ca_pem.strip() + "\n"
         if "-----BEGIN CERTIFICATE-----" not in ca_pem or "-----END CERTIFICATE-----" not in ca_pem:
             raise ValueError("DB_SSL_CA_PEM must contain a complete PEM certificate.")
-        ca_file = "/tmp/nodetonest-db-ca.pem"
-        with open(ca_file, "w", encoding="utf-8") as f:
-            f.write(ca_pem)
-        try:
-            os.chmod(ca_file, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
-        return {"ca": ca_file}
+        return {"ca": _write_ca_pem(ca_pem)}
 
     ca_b64 = str(cfg.get("DB_SSL_CA_BASE64", "")).strip()
     if ca_b64:
@@ -51,15 +62,8 @@ def _ssl_options(cfg):
             ca_pem = ca_pem.replace("\\n", "\n")
         ca_pem = ca_pem.strip() + "\n"
         if "-----BEGIN CERTIFICATE-----" not in ca_pem or "-----END CERTIFICATE-----" not in ca_pem:
-            raise ValueError("DB_SSL_CA_BASE64 must decode to a complete PEM certificate.")
-        ca_file = "/tmp/nodetonest-db-ca.pem"
-        with open(ca_file, "w", encoding="utf-8") as f:
-            f.write(ca_pem)
-        try:
-            os.chmod(ca_file, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
-        return {"ca": ca_file}
+            raise ValueError("DB_SSL_BASE64 must decode to a complete PEM certificate.")
+        return {"ca": _write_ca_pem(ca_pem)}
 
     raise ValueError(
         "DB_SSL_MODE is enabled but no CA was provided. Set DB_SSL_CA_PATH, DB_SSL_CA_PEM, or DB_SSL_CA_BASE64."

@@ -6,11 +6,15 @@ from app import db
 
 
 class SSLConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.created_ca_files = []
+
     def tearDown(self):
-        try:
-            os.remove("/tmp/nodetonest-db-ca.pem")
-        except FileNotFoundError:
-            pass
+        for ca_file in self.created_ca_files:
+            try:
+                os.remove(ca_file)
+            except FileNotFoundError:
+                pass
 
     def test_disabled_ssl_returns_none(self):
         cfg = {"DB_SSL_MODE": "disabled"}
@@ -25,12 +29,13 @@ class SSLConfigTests(unittest.TestCase):
         pem = "-----BEGIN CERTIFICATE-----\\nabc\\n-----END CERTIFICATE-----"
         cfg = {"DB_SSL_MODE": "required", "DB_SSL_CA_PEM": pem}
         opts = db._ssl_options(cfg)
-        self.assertEqual(opts, {"ca": "/tmp/nodetonest-db-ca.pem"})
-        with open("/tmp/nodetonest-db-ca.pem", "r", encoding="utf-8") as f:
+        ca_file = opts["ca"]
+        self.created_ca_files.append(ca_file)
+        with open(ca_file, "r", encoding="utf-8") as f:
             content = f.read()
         self.assertEqual(content, "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n")
         if os.name == "posix":
-            mode = stat.S_IMODE(os.stat("/tmp/nodetonest-db-ca.pem").st_mode)
+            mode = stat.S_IMODE(os.stat(ca_file).st_mode)
             self.assertEqual(mode, 0o600)
 
     def test_invalid_pem_raises_clear_error(self):
