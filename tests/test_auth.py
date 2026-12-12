@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from app import create_app, db
 from app.services import auth_service
+from app.services.login_rate_limiter import login_rate_limiter
 
 
 class RealDatabaseConnectionForbidden(BaseException):
@@ -11,6 +12,7 @@ class RealDatabaseConnectionForbidden(BaseException):
 
 class AuthTests(unittest.TestCase):
     def setUp(self):
+        login_rate_limiter.reset()
         self.app = create_app({
             "TESTING": True,
             "APP_ENV": "production",
@@ -29,6 +31,7 @@ class AuthTests(unittest.TestCase):
         self._connect_patcher.start()
 
     def tearDown(self):
+        login_rate_limiter.reset()
         auth_service.authenticate_user = self._orig_authenticate
         auth_service.get_user_by_id = self._orig_get_user
         self._connect_patcher.stop()
@@ -64,6 +67,21 @@ class AuthTests(unittest.TestCase):
         })
         self.assertEqual(r.status_code, 401)
         self.assertIn(b"Invalid username or password", r.data)
+
+    def test_invalid_username_is_a_failed_login(self):
+        with patch.object(
+            auth_service, "authenticate_user", side_effect=ValueError("Invalid username.")
+        ) as authenticate, patch.object(login_rate_limiter, "record_failure") as record_failure:
+            r = self.client.post("/login", data={
+                "csrf_token": self._csrf(),
+                "username": "ab",
+                "password": "some-password",
+            })
+
+        self.assertEqual(r.status_code, 401)
+        self.assertIn(b"Invalid username or password", r.data)
+        authenticate.assert_called_once_with("ab", "some-password")
+        record_failure.assert_called_once_with("ab", "127.0.0.1")
 
     def test_password_hash_verification(self):
         pwd = "VeryStrongPassword123!"
